@@ -4,8 +4,8 @@
 # named stack, installs AKO and the AerospikeCluster from the runner with l5ctl, adds one NLB
 # listener per pod NodePort and checks where the endpoint name resolves. On the runner, over EC2
 # Instance Connect, it checks out the client, runs the manifest's setup and build commands and runs
-# each row once: through rows.py with the manifest's driver (L5_DRIVER, DRIVER.md) when it sets one,
-# otherwise the manifest's row command (L5_RUN) with L5_ROW set. Output goes to results/<stack name>/.
+# each row once through rows.py with the manifest's driver (L5_DRIVER, DRIVER.md). Output goes to
+# results/<stack name>/.
 # The stack is always deleted (unless --keep), and the run fails if any resource tagged
 # l5-aws-run=<stack name> is left.
 #
@@ -155,7 +155,7 @@ if [ "$PLAN" = "1" ]; then
 	else
 		echo "  client         $CLIENT_REPO $COMMIT $MANIFEST"
 		echo "  rows           ${ROW_LIST[*]}"
-		echo "  row command    rows.py with the manifest's L5_DRIVER when it sets one, otherwise its L5_RUN"
+		echo "  row command    rows.py with the manifest's L5_DRIVER"
 	fi
 	echo "  after the run  $([ "$KEEP" = "1" ] && echo "stack kept; delete with teardown.sh" || echo "stack deleted, leftovers checked")"
 	exit 0
@@ -458,17 +458,10 @@ echo "Commit: $(git rev-parse HEAD)"
 set -a
 . "./$3"
 set +a
-for name in L5_SETUP L5_BUILD; do
+for name in L5_SETUP L5_BUILD L5_DRIVER; do
 	[ -n "${!name:-}" ] || { echo "$name is not set in $3"; exit 1; }
 done
-if [ -n "${L5_DRIVER:-}" ]; then
-	echo "Rows: rows.py with L5_DRIVER"
-elif [ -n "${L5_RUN:-}" ]; then
-	echo "Rows: L5_RUN"
-else
-	echo "neither L5_DRIVER nor L5_RUN is set in $3"
-	exit 1
-fi
+echo "Rows: rows.py with L5_DRIVER"
 bash -c "$L5_SETUP" </dev/null
 bash -c "$L5_BUILD" </dev/null
 EOF
@@ -478,8 +471,7 @@ set -e
 grep -E '^(Commit|Rows): ' "$RESULTS/build.log"
 
 # Each row starts on a Completed cluster with a healthy listener per NodePort. rows.py with the
-# manifest's L5_DRIVER, or else its L5_RUN, runs from the client checkout with the manifest and the
-# environment loaded.
+# manifest's L5_DRIVER runs from the client checkout with the manifest and the environment loaded.
 credentials_fail() {
 	local err
 	err="$(aws sts get-caller-identity --query Account --output text 2>&1 >/dev/null | sed '/^$/d' | paste -sd' ' -)" &&
@@ -518,13 +510,7 @@ set -a
 . "./$1"
 set +a
 echo "L5-ROW $L5_ROW seed=$L5_ENDPOINT_NAME:$L5_SEED_PORT control=$L5_CONTROL"
-{
-	if [ -n "${L5_DRIVER:-}" ]; then
-		python3 "$HOME/l5/rows.py" --row "$L5_ROW" --driver "$L5_DRIVER"
-	else
-		bash -c "$L5_RUN"
-	fi
-} </dev/null 2>&1 | python3 -c '
+python3 "$HOME/l5/rows.py" --row "$L5_ROW" --driver "$L5_DRIVER" </dev/null 2>&1 | python3 -c '
 import os, sys
 secret = os.environb[b"AEROSPIKE_ADMIN_PASSWORD"]
 for line in sys.stdin.buffer:
