@@ -104,6 +104,7 @@ FEATURES_CONF_PATH=/path/to/features.conf l3-kind/run.sh --client-repo /path/to/
 - `--profile` takes a comma-separated list or `all`; the client is built once and each profile gets its own kind cluster, deleted before the next.
 - `--rows` runs the named rows of each profile.
 - `--ako-version`, `--ako-helm-repo` and `--cluster-chart-version` are passed to the action. On the `configuredIP` profiles they default to empty, which installs the AKO version and Helm repository pinned in the action's `deps/Chart.yaml`, and the cluster chart of the same version. `networkLoadBalancer` needs an AKO build with it, which is today only `4.8.0-dev1`, published only at `https://aerospike.github.io/aerospike-kubernetes-operator` and with no cluster chart of its own, so the `nlb` profiles default to `4.8.0-dev1`, that repository and cluster chart `4.7.0`. `latest` takes the newest release in the repository. The run prints the resolved AKO version and writes it to the profile's `ako.txt`.
+- `--server-image <repository:tag>` runs the AerospikeCluster, and the probe `l3ctl` runs on the driver's network, from that image instead of the default of `setup-kind-ako` at the pinned commit. The kind nodes have no registry credentials, so `run.sh` pulls the image with the host's login, saves it, and loads it into every node of each kind cluster before the action installs the AerospikeCluster; an image in a private registry works once the host is logged in to it. The archive holds the host's platform only: Docker 25 and later save the whole index of an image from a multi-platform registry, and loading that fails with `content digest ... not found` when the other platforms were never pulled. AKO checks the server's configuration against a schema for the server's version, so an image newer than the schemas of the profile's AKO needs a newer `--ako-version`; `4.8.0-dev1` accepted an 8.2.1 release candidate.
 - `--driver-network kind|host` is described above; `--prefix` (default `l3-kind`) names the kind clusters `<prefix>-<profile>` and the containers `<prefix>-*`.
 - Run one profile at a time on a machine. Separate prefixes let runs proceed in parallel, but kind clusters sharing one machine slow each other enough to fail the scale-up row: `default` measured 808 ms with three clusters running and 238 ms alone, against 500 ms.
 - `--shared-workflows <dir>` reads the action from a local aerospike/shared-workflows clone at the pinned commit instead of downloading it.
@@ -130,4 +131,29 @@ jobs:
       FEATURES_CONF: ${{ secrets.FEATURES_CONF }}
 ```
 
-`rows`, `ako-version`, `ako-helm-repo`, `cluster-chart-version` and `conformance-ref` are optional. The results artifact is `l3-kind-results-<profile>-<run id>-<attempt>`, so a caller can call the workflow once per profile in one run. Each profile takes about 5 minutes to build and 5 to 15 minutes of rows, so a caller may run profiles as separate jobs.
+`rows`, `ako-version`, `ako-helm-repo`, `cluster-chart-version`, `server-image` and `conformance-ref` are optional.
+
+A `server-image` from a private registry needs `registry` and the `JFROG_OIDC_PROVIDER` and `JFROG_OIDC_AUDIENCE` secrets, which the job uses to log in to `registry` before `run.sh` pulls the image, with `jfrog-platform-url` and the caller's `id-token: write` permission exactly as for [l2-proxy](../l2-proxy/README.md#from-a-workflow). The job asks for `id-token: write` whether or not `registry` is set, so every caller must grant it, or GitHub refuses to start the run:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  l3:
+    uses: aerospike/aerospike-client-conformance/.github/workflows/l3-kind.yaml@<sha>
+    with:
+      client-repository: aerospike/aerospike-client-java
+      commit: ${{ github.sha }}
+      manifest: test/discovery/l5-aws.manifest
+      profile: default
+      server-image: artifact.aerospike.io/database-docker-test-local/aerospike-server-enterprise:<tag>
+      registry: artifact.aerospike.io
+      jfrog-platform-url: https://artifact.aerospike.io
+    secrets:
+      FEATURES_CONF: ${{ secrets.FEATURES_CONF }}
+      JFROG_OIDC_PROVIDER: ${{ secrets.JFROG_OIDC_PROVIDER }}
+      JFROG_OIDC_AUDIENCE: ${{ secrets.JFROG_OIDC_AUDIENCE }}
+```
+
+The results artifact is `l3-kind-results-<profile>-<run id>-<attempt>`, so a caller can call the workflow once per profile in one run. Each profile takes about 5 minutes to build and 5 to 15 minutes of rows, so a caller may run profiles as separate jobs.

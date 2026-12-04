@@ -22,7 +22,8 @@
 #
 # Usage: l3-kind/run.sh --client-repo <https url or local path> --commit <commit> --manifest <path>
 #                       [--profile default,...|all] [--rows ROW,...] [--ako-version V] [--ako-helm-repo URL]
-#                       [--cluster-chart-version V] [--driver-network kind|host] [--prefix <prefix>]
+#                       [--cluster-chart-version V] [--server-image <repository:tag>]
+#                       [--driver-network kind|host] [--prefix <prefix>]
 #                       [--shared-workflows <local clone>] [--cache <dir>] [--results <dir>] [--plan]
 
 set -euo pipefail
@@ -57,6 +58,7 @@ ROWS=""
 AKO_VERSION_OPTION="unset"
 AKO_HELM_REPO_OPTION="unset"
 CLUSTER_CHART_OPTION="unset"
+SERVER_IMAGE_OPTION=""
 DRIVER_NETWORK=kind
 PREFIX=l3-kind
 SHARED_WORKFLOWS_DIR=""
@@ -73,6 +75,7 @@ while [ $# -gt 0 ]; do
 		--ako-version) AKO_VERSION_OPTION="${2:-}"; shift ;;
 		--ako-helm-repo) AKO_HELM_REPO_OPTION="${2:-}"; shift ;;
 		--cluster-chart-version) CLUSTER_CHART_OPTION="${2:-}"; shift ;;
+		--server-image) SERVER_IMAGE_OPTION="${2:-}"; shift ;;
 		--driver-network) DRIVER_NETWORK="${2:-}"; shift ;;
 		--prefix) PREFIX="${2:-}"; shift ;;
 		--shared-workflows) SHARED_WORKFLOWS_DIR="${2:-}"; shift ;;
@@ -97,6 +100,9 @@ done
 	die "--ako-helm-repo must be an https URL"
 [ "$CLUSTER_CHART_OPTION" = unset ] || [[ "$CLUSTER_CHART_OPTION" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)?$ ]] ||
 	die "--cluster-chart-version must be a chart version"
+# The action takes the image as repository:tag, the form its entrypoint checks.
+[ -z "$SERVER_IMAGE_OPTION" ] || [[ "$SERVER_IMAGE_OPTION" =~ ^[A-Za-z0-9._:/-]+:[A-Za-z0-9._-]+$ ]] ||
+	die "--server-image must be repository:tag"
 if [ "$PLAN" = 0 ]; then
 	[[ "$CLIENT_REPO" =~ ^https://[A-Za-z0-9./_-]+$ ]] || [ -d "$CLIENT_REPO" ] ||
 		die "--client-repo must be an https URL or a local repository"
@@ -193,6 +199,7 @@ if [ "$PLAN" = 1 ]; then
 	echo "Plan, nothing created:"
 	echo "  client         ${CLIENT_REPO:-(--client-repo)} ${COMMIT:-(--commit)} ${MANIFEST:-(--manifest)}, built in $BUILD_IMAGE as $CLIENT_IMAGE"
 	echo "  action         setup-kind-ako at shared-workflows $SHARED_WORKFLOWS_COMMIT"
+	echo "  server image   ${SERVER_IMAGE_OPTION:-the default of setup-kind-ako}${SERVER_IMAGE_OPTION:+, pulled by $DOCKER and loaded into each kind cluster}"
 	echo "  rows           ${ROWS:-every row of each profile}"
 	for profile in "${PROFILE_LIST[@]}"; do
 		describe_profile "$profile"
@@ -299,6 +306,7 @@ sed '/| sudo tee -a \/etc\/hosts/d' "$WORK/action/entrypoint.sh" >"$WORK/action/
 grep -q '^cmd_setup()' "$WORK/action/entrypoint-local.sh" || die "entrypoint.sh at $SHARED_WORKFLOWS_COMMIT has no cmd_setup"
 KIND_NODE_IMAGE="$(yq '.inputs."kind-node-image".default' "$WORK/action/action.yaml")"
 SERVER_IMAGE="$(yq '.inputs."server-image".default' "$WORK/action/action.yaml")"
+[ -z "$SERVER_IMAGE_OPTION" ] || SERVER_IMAGE=$SERVER_IMAGE_OPTION
 [[ "$KIND_NODE_IMAGE" =~ ^[A-Za-z0-9._:/@-]+$ && "$SERVER_IMAGE" =~ ^[A-Za-z0-9._:/-]+$ ]] ||
 	die "no kind-node-image or server-image default in action.yaml"
 
@@ -310,6 +318,19 @@ echo "Driver:  on the $DRIVER_NETWORK network ($DOCKER)"
 for image in "$BUILD_IMAGE" "$SERVER_IMAGE"; do
 	"$DOCKER" image inspect "$image" >/dev/null 2>&1 || "$DOCKER" pull -q "$image" >/dev/null || die "cannot pull $image"
 done
+if [ -n "$SERVER_IMAGE_OPTION" ]; then
+	# The kind nodes pull the server image themselves and have no registry credentials, so an image named with
+	# --server-image, which may be in a private registry, goes into each cluster from the host's copy. The archive
+	# holds the host's platform only: Docker 25 and later save the whole index of an image pulled from a
+	# multi-platform registry, which ctr cannot import when the other platforms were never pulled ("content digest
+	# ... not found"). Podman has no --platform and saves the host's image.
+	# TODO: setup-kind-ako does this itself since aerospike/shared-workflows#437, but into a cluster it names
+	# kind-ako. Drop this and the load in build_cluster once SHARED_WORKFLOWS_COMMIT is past it and the entrypoint
+	# takes the cluster name.
+	server_platform="$("$DOCKER" image inspect --format '{{.Os}}/{{.Architecture}}' "$SERVER_IMAGE")"
+	"$DOCKER" save --platform "$server_platform" -o "$WORK/server-image.tar" "$SERVER_IMAGE" 2>/dev/null ||
+		"$DOCKER" save -o "$WORK/server-image.tar" "$SERVER_IMAGE" || die "cannot save $SERVER_IMAGE"
+fi
 
 echo "Checking out the client"
 mkdir -p "$WORK/client"
@@ -429,6 +450,10 @@ build_cluster() {
 	echo "Creating kind cluster $CLUSTER ($KIND_NODE_IMAGE)"
 	kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" "${kind_args[@]+"${kind_args[@]}"}" --wait 180s \
 		--kubeconfig "$KUBECONFIG"
+	if [ -n "$SERVER_IMAGE_OPTION" ]; then
+		echo "Loading $SERVER_IMAGE into the nodes of $CLUSTER"
+		kind load image-archive "$WORK/server-image.tar" --name "$CLUSTER"
+	fi
 	echo "Setting up AKO and the AerospikeCluster (setup.log)"
 	if [ "$profile" = per-node ]; then
 		# Not in an && or || list, so set -e holds inside the subshell.
