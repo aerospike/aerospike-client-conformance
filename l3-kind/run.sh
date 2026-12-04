@@ -324,6 +324,9 @@ if [ -n "$SERVER_IMAGE_OPTION" ]; then
 	# holds the host's platform only: Docker 25 and later save the whole index of an image pulled from a
 	# multi-platform registry, which ctr cannot import when the other platforms were never pulled ("content digest
 	# ... not found"). Podman has no --platform and saves the host's image.
+	# TODO: setup-kind-ako does this itself since aerospike/shared-workflows#437, but into a cluster it names
+	# kind-ako. Drop this and the load in build_cluster once SHARED_WORKFLOWS_COMMIT is past it and the entrypoint
+	# takes the cluster name.
 	server_platform="$("$DOCKER" image inspect --format '{{.Os}}/{{.Architecture}}' "$SERVER_IMAGE")"
 	"$DOCKER" save --platform "$server_platform" -o "$WORK/server-image.tar" "$SERVER_IMAGE" 2>/dev/null ||
 		"$DOCKER" save -o "$WORK/server-image.tar" "$SERVER_IMAGE" || die "cannot save $SERVER_IMAGE"
