@@ -147,6 +147,17 @@ jobs:
           umask 077
           printf '%s\n' "${FEATURES_CONF}" > "${RUNNER_TEMP}/features.conf"
 
+      # The newest cache of the client repository is restored when this commit has none: the
+      # caches key what they hold by URL, coordinates or package, so an older one only saves
+      # downloads and builds. Parallel jobs of one run race to save the same key; one wins.
+      - name: Restore the build cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/l2-proxy-cache
+          key: l2-proxy-build-${{ inputs.client-repository }}-${{ inputs.commit }}
+          restore-keys: |
+            l2-proxy-build-${{ inputs.client-repository }}-
+
       - name: Run L2
         env:
           CLIENT_REPOSITORY: ${{ inputs.client-repository }}
@@ -167,6 +178,7 @@ jobs:
             --profile "${PROFILE}"
             --edition "${EDITION}"
             --results "${RUNNER_TEMP}/l2-proxy-results"
+            --cache "${RUNNER_TEMP}/l2-proxy-cache"
           )
           [[ -z "${ROWS}" ]] || args+=(--rows "${ROWS}")
           [[ -z "${SERVER_IMAGE}" ]] || args+=(--server-image "${SERVER_IMAGE}")
@@ -176,6 +188,10 @@ jobs:
             export FEATURES_CONF_PATH="${RUNNER_TEMP}/features.conf"
           fi
           conformance/l2-proxy/run.sh "${args[@]}"
+
+      # The containers write the cache as root, and the post-job save runs as the runner user.
+      - name: Hand the build cache to the runner user
+        run: sudo chown -R "$(id -u):$(id -g)" "${RUNNER_TEMP}/l2-proxy-cache"
 
       - name: Remove the feature key
         if: ${{ always() }}

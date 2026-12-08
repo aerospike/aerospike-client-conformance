@@ -189,7 +189,7 @@ Results go to `l2-proxy/results/<prefix>-<time>/` unless `--results` says otherw
 
 ## From a workflow
 
-`.github/workflows/l2-proxy.yaml` runs `run.sh` on `ubuntu-latest` and uploads the results as an artifact. The feature key comes from the `FEATURES_CONF` secret and is written to a file only the job reads:
+`.github/workflows/l2-proxy.yaml` runs `run.sh` on `ubuntu-latest` with `--cache` and uploads the results as an artifact. The cache is saved per client repository and commit, and a commit without one restores the repository's newest, so a client build that downloads the same dependencies, or a Python native wheel pinned by full commit hash, skips that work. The feature key comes from the `FEATURES_CONF` secret and is written to a file only the job reads:
 
 ```yaml
 jobs:
