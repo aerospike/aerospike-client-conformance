@@ -58,6 +58,11 @@ ATTEMPT_BOUND_MS = TIMEOUT_MS + 500
 RECOVERY_MS = 60000
 LATENCY_WINDOW_MS = 2000
 RECOVERED_LATENCY_MS = TIMEOUT_MS
+# Each failed attempt during a fault counts toward the node's error-rate circuit breaker, which keeps failing
+# commands to the node fast until its window ends: error_rate_window tend intervals, one by default in the C
+# client. Routing back does not end the window, because the info request behind reachable skips the breaker. Two
+# tend intervals hold a whole tend, whatever its phase, so the serve after a fault starts in a new window.
+ERROR_RATE_WINDOW_MS = 2 * TEND_INTERVAL_MS
 TOXIC_LATENCY_MS = 300
 RESEED_BOUND_MS = 2 * TEND_INTERVAL_MS + TIMEOUT_MS
 USABLE_TEND_INTERVALS = l5.USABLE_TEND_INTERVALS
@@ -377,10 +382,14 @@ def expect_not_created(env, step, named=(), flag=None, **flags):
 
 
 def recovered(env, drv, step, nodes):
-	"""After a fault is removed: every node routed at its listener, every partition served, the load quiet, and
-	the commands started after that within RECOVERED_LATENCY_MS."""
+	"""After a fault is removed: every node routed at its listener, every partition served once
+	ERROR_RATE_WINDOW_MS has passed, the load quiet, and the commands started after that within
+	RECOVERED_LATENCY_MS."""
 	snapshot = l5.await_routing(drv, step, [n["node"] for n in nodes], RECOVERY_MS)
 	assert_nodes_at(env, step, snapshot, {n["node"]: (env.endpoint, n["port"]) for n in nodes})
+	window, _ = drv.wait(lambda m: m if m["type"] == "snapshot" and m["t"] - snapshot["t"] >= ERROR_RATE_WINDOW_MS else None,
+		ERROR_RATE_WINDOW_MS + REPLY_WAIT_MS, since=(snapshot["_index"] + 1, snapshot["t"]))
+	check("error-rate-window", window is not None, step=step, windowMs=ERROR_RATE_WINDOW_MS)
 	l5.serve(drv, step)
 	l5.await_quiet(drv, step, QUIET_WAIT_MS)
 	reset, _ = drv.request("reset", "reset", REPLY_WAIT_MS)

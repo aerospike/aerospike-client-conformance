@@ -559,6 +559,11 @@ class ListenerClosedTest(RowsTest):
 		phases["after"]["fields"] = {"maxLatencyMs": 1500}
 		self.assertFailsCheck(self.row, scenario(phases), "recovered-latency", maxLatencyMs=1500, boundMs=1000)
 
+	def test_serve_after_error_rate_window(self):
+		out = self.assertPasses(self.row, scenario(self.phases()))
+		window = out.index("L2-CHECK check=error-rate-window step=listener-closed windowMs=500 outcome=pass")
+		self.assertLess(window, out.index("command=serve listener-closed"))
+
 	def test_node_not_back(self):
 		phases = self.phases()
 		phases["after"] = phases["fault"]
