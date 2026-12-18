@@ -29,16 +29,16 @@ All four are in the Tech Spec except where noted.
 
 ## Findings to act on
 
-| Client                                     | Finding                                                                                                                                                                                                                                                                                                                                  | Status                                                                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Go                                         | First commands on a new client recorded timeouts, errors and retries (with `MaxRetries = 0`) while the pool opened a connection; exhausted pools counted every 1 ms loop. Also `ErrConnectionPoolEmpty` and `ErrConnectionPoolExhausted` share a result code and `errors.Is` matched both, so `pool.exhausted` counted empty-pool waits. | **Fixed, uncommitted** in `command.go` on Go `CLIENT-5630_metrics-sampling`, with `metrics_conn_wait_test.go` |
-| Go                                         | `ExitFastOnExhaustedConnectionPool` also exits on an empty pool (same `errors.Is` match), as on `stage`. Left alone: changing it changes routing, not metrics.                                                                                                                                                                           | Open; decide separately                                                                                       |
-| Go                                         | `stats_metrics_disabled_test.go` "must count transaction errors and retries" fails on a fast local cluster (no 20 µs timeout ever fires), with or without the fix.                                                                                                                                                                       | Test assumption; open                                                                                         |
-| Java SDK (1.1.0 and Brian's `CLIENT-6295`) | Lists every partition-map namespace plus `""`; omits latency types with no samples; counts bytes on failed attempts; sampler gates latency only, not bytes and errors. All four disagree with the spec.                                                                                                                                  | Not started; raise with Brian                                                                                 |
-| Legacy Java                                | Creates a namespace per counter on first increment; the file writes only namespaces with a latency sample; counts bytes on failed attempts.                                                                                                                                                                                              | Not started                                                                                                   |
-| Windows (Go)                               | Go's clock on Windows ticks ~0.5 ms, so microsecond buckets read 0 or ~600 µs. Rows only sum buckets, so nothing fails; don't read Windows histograms as latencies.                                                                                                                                                                      | Note                                                                                                          |
+| Client                                     | Finding                                                                                                                                                                                                                                                                                                                                  | Status                                                                                                  |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Go                                         | First commands on a new client recorded timeouts, errors and retries (with `MaxRetries = 0`) while the pool opened a connection; exhausted pools counted every 1 ms loop. Also `ErrConnectionPoolEmpty` and `ErrConnectionPoolExhausted` share a result code and `errors.Is` matched both, so `pool.exhausted` counted empty-pool waits. | **Fixed** in `command.go` on Go branch `CLIENT-5630_metrics-sampling`, with `metrics_conn_wait_test.go` |
+| Go                                         | `ExitFastOnExhaustedConnectionPool` also exits on an empty pool (same `errors.Is` match), as on `stage`. Left alone: changing it changes routing, not metrics.                                                                                                                                                                           | Open; decide separately                                                                                 |
+| Go                                         | `stats_metrics_disabled_test.go` "must count transaction errors and retries" fails on a fast local cluster (no 20 µs timeout ever fires), with or without the fix.                                                                                                                                                                       | Test assumption; open                                                                                   |
+| Java SDK (1.1.0 and Brian's `CLIENT-6295`) | Lists every partition-map namespace plus `""`; omits latency types with no samples; counts bytes on failed attempts; sampler gates latency only, not bytes and errors. All four disagree with the spec.                                                                                                                                  | Not started; raise with Brian                                                                           |
+| Legacy Java                                | Creates a namespace per counter on first increment; the file writes only namespaces with a latency sample; counts bytes on failed attempts.                                                                                                                                                                                              | Not started                                                                                             |
+| Windows (Go)                               | Go's clock on Windows ticks ~0.5 ms, so microsecond buckets read 0 or ~600 µs. Rows only sum buckets, so nothing fails; don't read Windows histograms as latencies.                                                                                                                                                                      | Note                                                                                                    |
 
-## Where everything is (all uncommitted)
+## Where everything is
 
 **aerospike-client-conformance**, branch `metrics-v3-conformance-draft` (off `origin/main`):
 
@@ -49,12 +49,13 @@ All four are in the Tech Spec except where noted.
 - `schema/fixture.schema.json`, `scripts/validate-fixtures.py`: kind `metrics-collection`.
 - `README.md`: layout lines. `collect-conformance-report` is deliberately not changed (open question 5).
 
-**aerospike-client-go**, branch `CLIENT-5630_metrics-sampling` (Shannon's own uncommitted work is on
-it too):
+**aerospike-client-go**, branch
+[`CLIENT-5630_metrics-sampling`](https://github.com/aerospike/aerospike-client-go/tree/CLIENT-5630_metrics-sampling)
+(CLIENT-5630, the Go metrics v3 work):
 
 - `command.go`, `metrics_conn_wait_test.go`: the pool-wait fix and its tests.
 - `tools/metricsdriver/`: `main.go` (the driver), `Dockerfile`, `build-image.sh`,
-  `conformance-declarations.yaml`. `.gitignore` ignores `tools/`: add with `git add -f`.
+  `conformance-declarations.yaml`.
 
 ## How to run
 
@@ -88,7 +89,8 @@ Go tests, in WSL or Linux:
 
 ## Next steps, in order
 
-1. **Commit and push both branches** (CONTRIBUTING wants a Jira ticket in each commit message).
+1. **Open a PR for this branch** (`metrics-v3-conformance-draft`, CLIENT-6325) when the rows are ready
+   for review.
 2. **Check the §2.3 spec text** for the attempt definition (pool waits, exhausted once per call) and
    add a What's new row.
 3. **Images for Nexus.** Nothing is pushed to JFrog yet. Nexus runs the clients on **Graviton
@@ -101,8 +103,8 @@ Go tests, in WSL or Linux:
 4. **Nexus scenario**: one server node, one Graviton client, `driver: custom`, the image block from
    `get_client_image`, the command line in `DRIVER.md` "Nexus". `check_spec` it; launch only when
    someone owns the run.
-5. **Drivers for the other clients**, each in its own repo. The Go driver (`tools/metricsdriver/`,
-   uncommitted) is the reference: the contract in `DRIVER.md`, a Dockerfile and build script, and a
+5. **Drivers for the other clients**, each in its own repo. The Go driver (`tools/metricsdriver/` on
+   `CLIENT-5630_metrics-sampling`) is the reference: the contract in `DRIVER.md`, a Dockerfile and build script, and a
    declarations file. Java SDK and legacy Java first (they show the findings above), then the rest.
    Each new driver can be checked locally against any cluster with `rows.py` before it has an image.
 6. **Rows still to write** (README "Planned"): C-6a retries, C-14 usage, C-17 latency scopes, C-18
