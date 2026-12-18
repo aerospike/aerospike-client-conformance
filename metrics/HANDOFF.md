@@ -11,7 +11,8 @@ whoever picks it up. Spec owner: Shannon Klaus. Spec: Confluence "Metrics v3 Tec
   on Windows, in WSL, and in the Go conformance container image run as Nexus runs it. Go: 7 pass, 1
   declared unsupported, exit 0.
 - **Nexus can run it.** Nexus Benchmark 0.7.14 runs custom clients from JFrog images. The Go image
-  is built and tested locally but **not pushed**, and no Nexus scenario exists yet.
+  is built and tested locally on x86 only, **not pushed** (Nexus clients are arm64), and no Nexus
+  scenario exists yet.
 - **Only Go has a driver.** Legacy Java, Java SDK, C#, C, legacy Python, Python SDK, Node and Rust
   have none.
 
@@ -90,13 +91,20 @@ Go tests, in WSL or Linux:
 1. **Commit and push both branches** (CONTRIBUTING wants a Jira ticket in each commit message).
 2. **Check the §2.3 spec text** for the attempt definition (pool waits, exhausted once per call) and
    add a What's new row.
-3. **Push the Go image multi-arch** to `clients-container-dev-local`:
-   `build-image.sh ../aerospike-client-conformance <jfrog>/clients-container-dev-local/aerospike-go-metrics-conformance:<tag> --platform linux/amd64,linux/arm64 --push`.
-4. **Nexus scenario**: one server node, one client, `driver: custom`, the image block from
+3. **Images for Nexus.** Nothing is pushed to JFrog yet. Nexus runs the clients on **Graviton
+   (arm64)**, so every image needs an arm64 build; the Go image has only been built and run on x86
+   so far, and arm64 is untested. Push from CI rather than a laptop: the conformance workflows
+   already log in to `aerospike.jfrog.io` through JFrog OIDC (`l2-proxy.yaml`), and a client's CI
+   can build and push its image the same way to `clients-container-dev-local` (the one allowed
+   repository today; Art Anderson adds others). By hand, for Go:
+   `build-image.sh ../aerospike-client-conformance aerospike.jfrog.io/clients-container-dev-local/aerospike-go-metrics-conformance:<tag> --platform linux/arm64,linux/amd64 --push`.
+4. **Nexus scenario**: one server node, one Graviton client, `driver: custom`, the image block from
    `get_client_image`, the command line in `DRIVER.md` "Nexus". `check_spec` it; launch only when
    someone owns the run.
-5. **Drivers for the other clients**, each in its own repo, following `tools/metricsdriver/` as the
-   reference: Java SDK and legacy Java first (they show the findings above), then the rest.
+5. **Drivers for the other clients**, each in its own repo. The Go driver (`tools/metricsdriver/`,
+   uncommitted) is the reference: the contract in `DRIVER.md`, a Dockerfile and build script, and a
+   declarations file. Java SDK and legacy Java first (they show the findings above), then the rest.
+   Each new driver can be checked locally against any cluster with `rows.py` before it has an image.
 6. **Rows still to write** (README "Planned"): C-6a retries, C-14 usage, C-17 latency scopes, C-18
    nodes_departed, Seam B file rows, Seam D export rows (with O&M's §5.7 fixtures), Seam C overhead
    workload for Nexus.
