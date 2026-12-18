@@ -7,7 +7,15 @@
 	"required": ["kind", "rows"],
 	"properties": {
 		"kind": {
-			"enum": ["translate", "collision", "merge", "tls", "dns", "aws-tags"]
+			"enum": [
+				"translate",
+				"collision",
+				"merge",
+				"tls",
+				"dns",
+				"aws-tags",
+				"metrics-collection"
+			]
 		},
 		"description": { "type": "string" },
 		"shapes": {
@@ -84,9 +92,185 @@
 					}
 				}
 			}
+		},
+		{
+			"if": { "properties": { "kind": { "const": "metrics-collection" } } },
+			"then": {
+				"properties": {
+					"rows": { "items": { "$ref": "#/$defs/metricsCollectionRow" } }
+				}
+			}
 		}
 	],
 	"$defs": {
+		"metricsCollectionRow": {
+			"$ref": "#/$defs/row",
+			"unevaluatedProperties": false,
+			"required": ["config"],
+			"properties": {
+				"refs": {
+					"description": "Metrics v3 Test Plan case IDs this row covers, such as C-1b.",
+					"type": "array",
+					"minItems": 1,
+					"uniqueItems": true,
+					"items": { "type": "string", "pattern": "^[A-Z]+-[0-9]+[a-z]?$" }
+				},
+				"config": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["metrics"],
+					"properties": { "metrics": { "$ref": "#/$defs/metricsConfig" } }
+				},
+				"input": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["steps"],
+					"properties": {
+						"steps": {
+							"type": "array",
+							"minItems": 1,
+							"items": { "$ref": "#/$defs/metricsStep" }
+						}
+					}
+				},
+				"expect": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["checks"],
+					"properties": {
+						"checks": {
+							"type": "array",
+							"minItems": 1,
+							"items": { "$ref": "#/$defs/metricsCheck" }
+						}
+					}
+				}
+			}
+		},
+		"metricsConfig": {
+			"description": "The metrics block of the client config file (Metrics v3 Tech Spec §2.7, schema 1.2.0). The harness replaces {report_dir} with an empty directory of its own.",
+			"type": "object",
+			"additionalProperties": false,
+			"properties": {
+				"enabled": { "type": "boolean" },
+				"export_interval": { "type": "string", "pattern": "^[0-9]+(ms|s|m)$" },
+				"exporter": { "enum": ["none", "file", "custom"] },
+				"report_dir": { "type": "string" },
+				"report_size_limit": {
+					"oneOf": [
+						{ "type": "integer", "minimum": 0 },
+						{ "type": "string", "pattern": "^[0-9]+(kb|mb|gb)$" }
+					]
+				},
+				"labels": {
+					"type": "object",
+					"propertyNames": { "pattern": "^[a-zA-Z0-9_]+$" },
+					"additionalProperties": { "type": "string" }
+				},
+				"extended": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"operational": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"enabled": { "type": "boolean" },
+								"latency_unit": { "enum": ["milliseconds", "microseconds"] },
+								"latency_columns": { "type": "integer", "minimum": 1 },
+								"latency_shift": { "type": "integer", "minimum": 0 },
+								"sampler": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"range": { "type": "integer", "minimum": 1 },
+										"threshold": { "type": "integer", "minimum": 0 }
+									}
+								}
+							}
+						},
+						"usage": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": { "enabled": { "type": "boolean" } }
+						}
+					}
+				}
+			}
+		},
+		"metricsObservation": { "type": "string", "pattern": "^[a-z][a-z0-9]*$" },
+		"metricsStep": {
+			"description": "One step, run in order. enable takes the row's config, deep-merged with the step's own keys; snapshot and files name what they observe.",
+			"type": "object",
+			"minProperties": 1,
+			"maxProperties": 1,
+			"properties": {
+				"enable": { "$ref": "#/$defs/metricsConfig" },
+				"disable": { "type": "object", "maxProperties": 0 },
+				"run": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["op", "count", "prefix"],
+					"properties": {
+						"op": { "enum": ["put", "get", "get-missing"] },
+						"count": { "type": "integer", "minimum": 1 },
+						"prefix": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" }
+					}
+				},
+				"wait": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["exports"],
+					"properties": { "exports": { "type": "integer", "minimum": 1 } }
+				},
+				"snapshot": { "$ref": "#/$defs/metricsObservation" },
+				"files": { "$ref": "#/$defs/metricsObservation" }
+			},
+			"additionalProperties": false
+		},
+		"metricsCheck": {
+			"description": "One assertion on a field of one observation (at) or on the change in a field between two snapshots (delta). field is a dotted path: [*] takes every element of a list and sums the numbers it reaches; [name] takes the element whose name is name; {namespace} is the harness's namespace. A path that reaches nothing is absent.",
+			"type": "object",
+			"additionalProperties": false,
+			"required": ["field"],
+			"properties": {
+				"at": { "$ref": "#/$defs/metricsObservation" },
+				"delta": {
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "$ref": "#/$defs/metricsObservation" }
+				},
+				"field": {
+					"type": "string",
+					"pattern": "^[a-z_]+(\\[([*]|[a-z0-9_{}-]+)\\])?(\\.[a-z_]+(\\[([*]|[a-z0-9_{}-]+)\\])?)*$"
+				},
+				"equals": { "type": ["integer", "boolean", "string"] },
+				"atLeast": { "type": "integer" },
+				"atMost": { "type": "integer" },
+				"between": {
+					"type": "array",
+					"minItems": 2,
+					"maxItems": 2,
+					"items": { "type": "integer" }
+				},
+				"absent": { "const": true },
+				"orAbsent": { "const": true }
+			},
+			"oneOf": [{ "required": ["at"] }, { "required": ["delta"] }],
+			"allOf": [
+				{
+					"oneOf": [
+						{ "required": ["equals"] },
+						{ "required": ["atLeast"] },
+						{ "required": ["atMost"] },
+						{ "required": ["between"] },
+						{ "required": ["absent"] }
+					]
+				}
+			],
+			"dependentSchemas": { "absent": { "not": { "required": ["orAbsent"] } } }
+		},
 		"row": {
 			"type": "object",
 			"required": ["case", "because", "input"],

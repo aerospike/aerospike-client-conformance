@@ -35,6 +35,8 @@ discovery/providers/stub-ec2-server.py stub EC2 DescribeInstances endpoint for a
 tls/name-matching.yaml            certificate name matching (kind: tls)
 tls/certs/<shape>.pem             one certificate per shape in name-matching.yaml (no private keys)
 tls/generate-certs.sh             regenerates tls/certs from the shapes (openssl, yq)
+metrics/collection/*.yaml         client metrics v3, live-cluster rows (kind: metrics-collection); draft (metrics/README.md)
+metrics/DRIVER.md                 the metrics driver contract; draft
 scripts/validate-fixtures.py      the CI check for every fixture file (see Validation)
 scripts/test_fixture_server.py    tests for the fixture server
 scripts/test_stub_ec2_server.py   tests for the stub EC2 server
@@ -45,7 +47,8 @@ l2-proxy/                         L2 proxy topology and fault rows for any clien
 ```
 
 The fixture set is every `*.yaml` under `discovery/` and `tls/`. Runners and tools read fixtures only from
-there; other YAML in the repository, such as `aws-real/stack.yaml`, is not a fixture.
+there; other YAML in the repository, such as `aws-real/stack.yaml`, is not a fixture. `validate-fixtures.py`
+also checks the draft metrics rows under `metrics/`, which are not yet part of any client's report.
 
 A file's path from the repository root, for example `tls/name-matching.yaml`, is its name in reports and
 declarations.

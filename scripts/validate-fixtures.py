@@ -11,7 +11,7 @@ from cryptography.x509.oid import NameOID
 from jsonschema import Draft202012Validator
 
 ROOT = Path(__file__).resolve().parent.parent
-FIXTURE_DIRS = ["discovery", "tls"]
+FIXTURE_DIRS = ["discovery", "tls", "metrics"]
 
 
 def canonical_san(name):
@@ -90,6 +90,54 @@ def check_provider_row(row):
     return errors
 
 
+def merged(base, override):
+    result = dict(base)
+    for key, value in override.items():
+        result[key] = merged(base.get(key, {}), value) if isinstance(value, dict) else value
+    return result
+
+
+def check_metrics_row(row):
+    errors = []
+    observations = {}
+    put_prefixes = set()
+    for i, step in enumerate(row["input"]["steps"]):
+        (verb, arg), = step.items()
+        if verb == "enable":
+            sampler = merged(row["config"]["metrics"], arg).get("extended", {}).get("operational", {}).get("sampler", {})
+            if sampler.get("threshold", 1) > sampler.get("range", 1):
+                errors.append(f"step {i}: sampler threshold is above its range")
+        elif verb == "run":
+            if arg["op"] == "put":
+                put_prefixes.add(arg["prefix"])
+            elif arg["op"] == "get" and arg["prefix"] not in put_prefixes:
+                errors.append(f"step {i}: gets prefix {arg['prefix']}, which no earlier step puts")
+            elif arg["op"] == "get-missing" and arg["prefix"] in put_prefixes:
+                errors.append(f"step {i}: get-missing on prefix {arg['prefix']}, which an earlier step puts")
+        elif verb in ("snapshot", "files"):
+            if arg in observations:
+                errors.append(f"step {i}: observation {arg} is named twice")
+            observations[arg] = (verb, i)
+    for i, check in enumerate(row.get("expect", {}).get("checks", [])):
+        names = [check["at"]] if "at" in check else check["delta"]
+        for name in names:
+            if name not in observations:
+                errors.append(f"check {i}: {name} is not an observation of this row")
+        if any(name not in observations for name in names):
+            continue
+        kinds = {observations[name][0] for name in names}
+        if "delta" in check:
+            if kinds != {"snapshot"}:
+                errors.append(f"check {i}: delta compares snapshots only")
+            elif observations[names[0]][1] >= observations[names[1]][1]:
+                errors.append(f"check {i}: delta must name the earlier snapshot first")
+        if kinds == {"files"} and check["field"] not in ("count", "bytes"):
+            errors.append(f"check {i}: a files observation has count and bytes only")
+        if "between" in check and check["between"][0] > check["between"][1]:
+            errors.append(f"check {i}: between is not in order")
+    return errors
+
+
 def check_collision_row(row):
     errors = []
     names = [peer["nodeName"] for peer in row["input"]]
@@ -165,6 +213,10 @@ def check_file(path, validator):
         for row in doc["rows"]:
             if "expect" in row:
                 errors += [f"{row['case']}: {error}" for error in check_provider_row(row)]
+
+    if doc["kind"] == "metrics-collection":
+        for row in doc["rows"]:
+            errors += [f"{row['case']}: {error}" for error in check_metrics_row(row)]
 
     if doc["kind"] == "tls":
         shapes = doc["shapes"]

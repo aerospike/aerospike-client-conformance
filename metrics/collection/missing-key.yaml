@@ -1,0 +1,95 @@
+kind: metrics-collection
+description: >-
+  A read of a key that holds no record. The Tech Spec lets each client count it the way its API
+  reports it: as a success where the API returns no record (legacy Java, the Java SDK), or as a
+  failed attempt where the API returns an error (Go's Get returns ErrKeyNotFound). The two rows are
+  the two ways. Each client passes one, and declares the other unsupported with the reason that its
+  API reports a missing key the other way; a client that passes neither fails both. Both rows count
+  the same calls and the same command.count, so only the split between latency, bytes and errors
+  differs.
+rows:
+  - case: missing-key-get-counted-as-success
+    refs: [C-6a]
+    because: >-
+      Where the client's get returns no record for a missing key, the attempt is a success: one
+      namespace and one cluster latency sample and bytes per call, and no error (Tech Spec §2.3).
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        extended:
+          operational:
+            enabled: true
+            latency_unit: microseconds
+            latency_columns: 18
+            latency_shift: 1
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: get-missing, count: 100, prefix: absent }
+        - snapshot: s1
+    expect:
+      checks:
+        - { at: s1, field: cluster.command_count, equals: 100 }
+        - { at: s1, field: cluster.command_retries, equals: 0 }
+        - { at: s1, field: "cluster.latency.read.buckets[*]", equals: 100 }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.read.buckets[*]",
+            equals: 100,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_in",
+            atLeast: 1,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].errors",
+            equals: 0,
+          }
+
+  - case: missing-key-get-counted-as-error
+    refs: [C-6a]
+    because: >-
+      Where the client's get returns an error for a missing key, the attempt is a failed attempt:
+      one namespace.errors per call, and no latency or bytes, which a failed attempt never records;
+      the call still counts in command.count (Tech Spec §2.3). The namespace has an entry from the
+      first error, so its latency series are present at zero (presence rule, metrics/README.md).
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        extended:
+          operational:
+            enabled: true
+            latency_unit: microseconds
+            latency_columns: 18
+            latency_shift: 1
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: get-missing, count: 100, prefix: absent }
+        - snapshot: s1
+    expect:
+      checks:
+        - { at: s1, field: cluster.command_count, equals: 100 }
+        - { at: s1, field: cluster.command_retries, equals: 0 }
+        - { at: s1, field: "cluster.latency.read.buckets[*]", equals: 0 }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.read.buckets[*]",
+            equals: 0,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_in",
+            equals: 0,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].errors",
+            equals: 100,
+          }

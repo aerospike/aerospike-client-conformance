@@ -1,0 +1,295 @@
+kind: metrics-collection
+description: >-
+  The three "off" modes (collection off, sampler never, exporter none), full-rate sampling and
+  cumulative counters, against a live cluster through the metrics driver (metrics/DRIVER.md). refs
+  are the Metrics v3 Test Plan case IDs. Every row runs one command at a time with retries off, so
+  each public call is one attempt and one RPC, and the counts are exact. Latency is in microseconds
+  so that a real round trip adds to sum (Test Plan C-2b).
+rows:
+  - case: sampler-full-rate-counts-every-call
+    refs: [C-5a, C-2a, C-2b]
+    because: >-
+      With operational on and the default sampler (range 1, threshold 1) every call is sampled: one
+      command.count per call, one cluster and one namespace latency sample per successful call, and
+      bytes on success (Tech Spec §2.3).
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        extended:
+          operational:
+            enabled: true
+            latency_unit: microseconds
+            latency_columns: 18
+            latency_shift: 1
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 100, prefix: full }
+        - run: { op: get, count: 100, prefix: full }
+        - snapshot: s1
+    expect:
+      checks:
+        - { at: s1, field: operational_metrics_enabled, equals: true }
+        - { at: s1, field: cluster.command_count, equals: 200 }
+        - { at: s1, field: cluster.command_retries, equals: 0 }
+        - { at: s1, field: "cluster.latency.write.buckets[*]", equals: 100 }
+        - { at: s1, field: "cluster.latency.read.buckets[*]", equals: 100 }
+        - { at: s1, field: cluster.latency.read.sum, atLeast: 1 }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.write.buckets[*]",
+            equals: 100,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.read.buckets[*]",
+            equals: 100,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_in",
+            atLeast: 1,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_out",
+            atLeast: 1,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].errors",
+            equals: 0,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].timeouts",
+            equals: 0,
+          }
+        - { at: s1, field: "cluster.latency.batch.buckets[*]", equals: 0 }
+        - { at: s1, field: "cluster.latency.query.buckets[*]", equals: 0 }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.batch.buckets[*]",
+            equals: 0,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].latency.query.buckets[*]",
+            equals: 0,
+          }
+
+  - case: sampler-never-records-no-command-path-series
+    refs: [C-1b, C-3]
+    because: >-
+      threshold 0 turns command-path recording off while collection and operational stay on:
+      command.count and the cluster latency series stay at zero, and since nothing is recorded for
+      the namespace it has no entry on any node (presence rule, metrics/README.md), while the Tier
+      0 pool gauges, which no sampler gates, still show the pooled connection (Tech Spec §2.3). The
+      check reads in_pool rather than opened: enable resets opened, and the driver connected before
+      it enabled metrics, so no open may follow. Not the same as collection off.
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        extended:
+          operational:
+            enabled: true
+            latency_unit: microseconds
+            latency_columns: 18
+            latency_shift: 1
+            sampler: { range: 1, threshold: 0 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 100, prefix: never }
+        - run: { op: get, count: 100, prefix: never }
+        - snapshot: s1
+    expect:
+      checks:
+        - { at: s1, field: metrics_enabled, equals: true }
+        - { at: s1, field: operational_metrics_enabled, equals: true }
+        - { at: s1, field: cluster.command_count, equals: 0 }
+        - { at: s1, field: cluster.command_retries, equals: 0 }
+        - { at: s1, field: "cluster.latency.write.buckets[*]", equals: 0 }
+        - { at: s1, field: "cluster.latency.read.buckets[*]", equals: 0 }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_in",
+            absent: true,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].bytes_out",
+            absent: true,
+          }
+        - {
+            at: s1,
+            field: "nodes[*].namespaces[{namespace}].errors",
+            absent: true,
+          }
+        - { at: s1, field: "nodes[*].connections.in_pool", atLeast: 1 }
+
+  - case: collection-off-freezes-counters-and-keeps-pull
+    refs: [C-1a]
+    because: >-
+      disableMetrics suppresses the whole tree: commands after it add nothing, the counters keep the
+      values they had, and the on-demand snapshot is still available with metrics_enabled false
+      (Tech Spec §2.1, §2.5 "Master off").
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        extended:
+          operational:
+            enabled: true
+            latency_unit: microseconds
+            latency_columns: 18
+            latency_shift: 1
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 50, prefix: before-off }
+        - snapshot: s1
+        - disable: {}
+        - run: { op: put, count: 50, prefix: after-off }
+        - run: { op: get, count: 50, prefix: before-off }
+        - snapshot: s2
+    expect:
+      checks:
+        - { at: s1, field: metrics_enabled, equals: true }
+        - { at: s1, field: cluster.command_count, equals: 50 }
+        - { at: s2, field: metrics_enabled, equals: false }
+        - { at: s2, field: cluster.command_count, equals: 50 }
+        - { delta: [s1, s2], field: cluster.command_count, equals: 0 }
+        - {
+            delta: [s1, s2],
+            field: "cluster.latency.write.buckets[*]",
+            equals: 0,
+          }
+        - {
+            delta: [s1, s2],
+            field: "nodes[*].namespaces[{namespace}].latency.write.buckets[*]",
+            equals: 0,
+          }
+        - {
+            delta: [s1, s2],
+            field: "nodes[*].namespaces[{namespace}].bytes_out",
+            equals: 0,
+          }
+
+  - case: exporter-none-collects-without-files
+    refs: [C-1c, F-5]
+    because: >-
+      exporter none collects but never exports: counters advance, and no file appears under
+      report_dir even though one is set (Tech Spec §3.5). Not the same as collection off.
+      exporter-file-writes-under-report-dir is its control.
+    config:
+      metrics:
+        enabled: true
+        exporter: none
+        export_interval: 200ms
+        report_dir: "{report_dir}"
+        extended:
+          operational:
+            enabled: true
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 100, prefix: none }
+        - wait: { exports: 3 }
+        - snapshot: s1
+        - files: f1
+    expect:
+      checks:
+        - { at: s1, field: cluster.command_count, equals: 100 }
+        - { at: f1, field: count, equals: 0 }
+
+  - case: exporter-file-writes-under-report-dir
+    refs: [F-1]
+    because: >-
+      The control for exporter-none-collects-without-files, with only the exporter changed: file
+      with a non-empty report_dir writes at least one file within a few intervals (Tech Spec §3.5,
+      §4.1). Without it, a driver whose files command saw nothing would pass the none row.
+    config:
+      metrics:
+        enabled: true
+        exporter: file
+        export_interval: 200ms
+        report_dir: "{report_dir}"
+        extended:
+          operational:
+            enabled: true
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 100, prefix: file }
+        - wait: { exports: 3 }
+        - snapshot: s1
+        - files: f1
+    expect:
+      checks:
+        - { at: s1, field: cluster.command_count, equals: 100 }
+        - { at: f1, field: count, atLeast: 1 }
+        - { at: f1, field: bytes, atLeast: 1 }
+
+  - case: counters-cumulative-reset-only-on-enable
+    refs: [C-15]
+    because: >-
+      Counters and histograms are cumulative since the last off-to-on edge: neither an on-demand
+      read nor a periodic export resets them, and disable then enable resets both to zero (Tech
+      Spec §2.5). The reset also clears every namespace entry, so the namespace is absent until it
+      is touched again (presence rule, metrics/README.md).
+    config:
+      metrics:
+        enabled: true
+        exporter: file
+        export_interval: 200ms
+        report_dir: "{report_dir}"
+        extended:
+          operational:
+            enabled: true
+            sampler: { range: 1, threshold: 1 }
+    input:
+      steps:
+        - enable: {}
+        - run: { op: put, count: 100, prefix: first }
+        - snapshot: s1
+        - snapshot: s2
+        - wait: { exports: 3 }
+        - snapshot: s3
+        - files: f1
+        - run: { op: put, count: 100, prefix: second }
+        - snapshot: s4
+        - disable: {}
+        - enable: {}
+        - snapshot: s5
+        - run: { op: put, count: 10, prefix: third }
+        - snapshot: s6
+    expect:
+      checks:
+        - { at: s1, field: cluster.command_count, equals: 100 }
+        - { at: s2, field: cluster.command_count, equals: 100 }
+        - { at: f1, field: count, atLeast: 1 }
+        - { at: s3, field: cluster.command_count, equals: 100 }
+        - { at: s3, field: "cluster.latency.write.buckets[*]", equals: 100 }
+        - { at: s4, field: cluster.command_count, equals: 200 }
+        - { at: s4, field: "cluster.latency.write.buckets[*]", equals: 200 }
+        - { at: s5, field: cluster.command_count, equals: 0 }
+        - { at: s5, field: "cluster.latency.write.buckets[*]", equals: 0 }
+        - {
+            at: s5,
+            field: "nodes[*].namespaces[{namespace}].bytes_out",
+            absent: true,
+          }
+        - {
+            at: s6,
+            field: "nodes[*].namespaces[{namespace}].latency.write.buckets[*]",
+            equals: 10,
+          }
+        - { at: s6, field: cluster.command_count, equals: 10 }
+        - { at: s6, field: "cluster.latency.write.buckets[*]", equals: 10 }
