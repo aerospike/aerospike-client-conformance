@@ -318,7 +318,10 @@ for f in "$ACTION_PATH/entrypoint.sh:action" "$ACTION_PATH/proxy_map.sh:action" 
 		git -C "$SHARED_WORKFLOWS_DIR" show "$SHARED_WORKFLOWS_COMMIT:$path" >"$out" ||
 			die "$path not found at $SHARED_WORKFLOWS_COMMIT in $SHARED_WORKFLOWS_DIR"
 	else
-		curl -sfL "https://raw.githubusercontent.com/aerospike/shared-workflows/$SHARED_WORKFLOWS_COMMIT/$path" \
+		# raw.githubusercontent.com fails the odd request from shared runners; retry with backoff, and
+		# keep curl's error so a failure that survives the retries says why.
+		curl -fsSL --retry 4 --retry-all-errors \
+			"https://raw.githubusercontent.com/aerospike/shared-workflows/$SHARED_WORKFLOWS_COMMIT/$path" \
 			-o "$out" || die "cannot download $path at $SHARED_WORKFLOWS_COMMIT"
 	fi
 done

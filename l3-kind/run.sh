@@ -121,7 +121,10 @@ action_file() {
 	if [ -n "$SHARED_WORKFLOWS_DIR" ]; then
 		git -C "$SHARED_WORKFLOWS_DIR" show "$SHARED_WORKFLOWS_COMMIT:$ACTION_PATH/$1"
 	else
-		curl -sfL "https://raw.githubusercontent.com/aerospike/shared-workflows/$SHARED_WORKFLOWS_COMMIT/$ACTION_PATH/$1"
+		# raw.githubusercontent.com fails the odd request from shared runners; retry with backoff, and
+		# keep curl's error so a failure that survives the retries says why.
+		curl -fsSL --retry 4 --retry-all-errors \
+			"https://raw.githubusercontent.com/aerospike/shared-workflows/$SHARED_WORKFLOWS_COMMIT/$ACTION_PATH/$1"
 	fi
 }
 
